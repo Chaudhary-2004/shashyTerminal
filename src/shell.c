@@ -98,6 +98,14 @@ static _Thread_local void *output_callback_context = NULL;
  */
 static _Thread_local volatile sig_atomic_t pending_signal = 0;
 
+/*
+ * A process has only one real current working directory.
+ * That is not suitable when several terminal tabs run as threads.
+ * Keep a directory FD and display path per worker instead.
+ */
+static _Thread_local int shell_cwd_fd = -1;
+static _Thread_local char shell_cwd[PATH_MAX];
+
 void shell_set_output_callback(
     ShellOutputCallback callback,
     void *context)
@@ -105,6 +113,137 @@ void shell_set_output_callback(
     output_callback = callback;
     output_callback_context = context;
 }
+/* =========================================================
+   PER-WORKER CURRENT DIRECTORY
+   ========================================================= */
+
+static int shell_init_cwd(void)
+{
+    if (shell_cwd_fd >= 0)
+        return 0;
+
+    shell_cwd_fd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (shell_cwd_fd == -1)
+        return -1;
+
+    if (!getcwd(shell_cwd, sizeof(shell_cwd)))
+    {
+        int saved_errno = errno;
+        close(shell_cwd_fd);
+        shell_cwd_fd = -1;
+        errno = saved_errno;
+        return -1;
+    }
+
+    return 0;
+}
+int shell_getcwd(char *buffer, size_t size)
+{
+    if (buffer == NULL || size == 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (shell_init_cwd() == -1)
+        return -1;
+
+    int n = snprintf(buffer, size, "%s", shell_cwd);
+
+    if (n < 0 || (size_t)n >= size)
+    {
+        errno = ERANGE;
+        return -1;
+    }
+
+    return 0;
+}
+static int shell_change_directory(const char *path)
+{
+    const char *target = path;
+    const char *home;
+    char expanded_path[PATH_MAX];
+    char link_path[64];
+    char new_cwd[PATH_MAX];
+    ssize_t length;
+    int new_fd;
+
+    if (shell_init_cwd() == -1)
+        return -1;
+
+    if (!target || target[0] == '\0' || strcmp(target, "~") == 0)
+    {
+        home = getenv("HOME");
+        if (!home || home[0] == '\0')
+        {
+            errno = ENOENT;
+            return -1;
+        }
+        target = home;
+    }
+    else if (target[0] == '~' && target[1] == '/')
+    {
+        home = getenv("HOME");
+        if (!home || home[0] == '\0')
+        {
+            errno = ENOENT;
+            return -1;
+        }
+
+        if (snprintf(expanded_path, sizeof(expanded_path),
+                     "%s%s", home, target + 1) >=
+            (int)sizeof(expanded_path))
+        {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        target = expanded_path;
+    }
+
+    /* openat resolves relative paths from this worker's directory FD. */
+    new_fd = openat(shell_cwd_fd, target,
+                    O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (new_fd == -1)
+        return -1;
+
+    /* Resolve the canonical path represented by the opened directory. */
+    if (snprintf(link_path, sizeof(link_path),
+                 "/proc/self/fd/%d", new_fd) >= (int)sizeof(link_path))
+    {
+        close(new_fd);
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    length = readlink(link_path, new_cwd, sizeof(new_cwd) - 1);
+    if (length == -1)
+    {
+        int saved_errno = errno;
+        close(new_fd);
+        errno = saved_errno;
+        return -1;
+    }
+    new_cwd[length] = '\0';
+
+    close(shell_cwd_fd);
+    shell_cwd_fd = new_fd;
+    snprintf(shell_cwd, sizeof(shell_cwd), "%s", new_cwd);
+
+    return 0;
+}
+
+/* Called only in a forked child, after the worker initialized its cwd. */
+static int shell_child_enter_cwd(void)
+{
+    if (shell_cwd_fd < 0)
+    {
+        errno = ENOENT;
+        return -1;
+    }
+
+    return fchdir(shell_cwd_fd);
+}
+
 /* =========================================================
    GENERAL HELPERS
    ========================================================= */
@@ -702,6 +841,9 @@ static int start_mw_command(int index)
     {
         close(fds[0]);
 
+        if (shell_child_enter_cwd() == -1)
+            _exit(126);
+
         (void)setpgid(0, 0);
 
         if (dup2(fds[1], STDOUT_FILENO) == -1 ||
@@ -777,6 +919,14 @@ int shell_multiwatch_start(
         return 1;
 
     output[0] = '\0';
+
+    if (shell_init_cwd() == -1)
+    {
+        snprintf(output, output_size,
+                 "multiWatch: cannot initialize working directory: %s\n",
+                 strerror(errno));
+        return 1;
+    }
 
     if (mw_active)
     {
@@ -1442,29 +1592,17 @@ static int run_builtin(
 
     if (strcmp(cmd->args[0], "cd") == 0)
     {
-        const char *path = cmd->args[1];
-
-        if (!path)
-            path = getenv("HOME");
-
-        if (!path)
+        if (cmd->args[2] != NULL)
         {
-            snprintf(
-                output,
-                output_size,
-                "cd: HOME is not set\n");
-
+            snprintf(output, output_size,
+                     "cd: too many arguments\n");
             return 1;
         }
 
-        if (chdir(path) == -1)
+        if (shell_change_directory(cmd->args[1]) == -1)
         {
-            snprintf(
-                output,
-                output_size,
-                "cd: %s\n",
-                strerror(errno));
-
+            snprintf(output, output_size,
+                     "cd: %s\n", strerror(errno));
             return 1;
         }
 
@@ -1473,25 +1611,14 @@ static int run_builtin(
 
     if (strcmp(cmd->args[0], "pwd") == 0)
     {
-        char cwd[PATH_MAX];
-
-        if (!getcwd(cwd, sizeof(cwd)))
+        if (shell_init_cwd() == -1)
         {
-            snprintf(
-                output,
-                output_size,
-                "pwd: %s\n",
-                strerror(errno));
-
+            snprintf(output, output_size,
+                     "pwd: %s\n", strerror(errno));
             return 1;
         }
 
-        snprintf(
-            output,
-            output_size,
-            "%s\n",
-            cwd);
-
+        snprintf(output, output_size, "%s\n", shell_cwd);
         return 0;
     }
 
@@ -1679,6 +1806,14 @@ static int execute_pipeline(
 
         if (pid == 0)
         {
+            if (shell_child_enter_cwd() == -1)
+            {
+                dprintf(STDERR_FILENO,
+                        "shell: cannot enter working directory: %s\n",
+                        strerror(errno));
+                _exit(126);
+            }
+
             /*
              * Child process group.
              */
@@ -1794,7 +1929,6 @@ static int execute_pipeline(
                 close(fd);
             }
 
-          
             execvp(
                 cmds[a].args[0],
                 cmds[a].args);
@@ -1957,6 +2091,17 @@ void run_command(
         return;
 
     shell_process_pending_signal();
+
+    if (shell_init_cwd() == -1)
+    {
+        snprintf(output, output_size,
+                 "shell: cannot initialize working directory: %s\n",
+                 strerror(errno));
+        if (exit_status)
+            *exit_status = 1;
+        last_status = 1;
+        return;
+    }
 
     if (strlen(command) >= sizeof(storage))
     {

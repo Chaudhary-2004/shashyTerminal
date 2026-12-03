@@ -33,7 +33,7 @@ typedef struct
     int32_t status;
 } ResponseHeader;
 
-static pthread_mutex_t thread_cwd_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 
 static void runtime_signal_handler(int signal_number)
 {
@@ -205,7 +205,7 @@ static int poll_shell_events(int fd)
  *   0 = request handled
  *  -1 = socket closed/error
  */
-static int handle_one_request(int fd, int thread_mode, char *thread_cwd)
+static int handle_one_request(int fd)
 {
     RequestHeader request;
     char command[RUNTIME_MAX_COMMAND];
@@ -228,45 +228,15 @@ static int handle_one_request(int fd, int thread_mode, char *thread_cwd)
 
     shell_process_pending_signal();
 
-    if (thread_mode)
-    {
-        char original_cwd[4096];
+    run_command(
+        command,
+        output,
+        sizeof(output),
+        &status
+    );
 
-        pthread_mutex_lock(&thread_cwd_mutex);
-
-        if (getcwd(original_cwd, sizeof(original_cwd)) == NULL)
-            original_cwd[0] = '\0';
-
-        if (thread_cwd[0] != '\0')
-            (void)chdir(thread_cwd);
-
-        run_command(
-            command,
-            output,
-            sizeof(output),
-            &status);
-
-        if (getcwd(thread_cwd, sizeof(cwd)) == NULL)
-            thread_cwd[0] = '\0';
-
-        snprintf(cwd, sizeof(cwd), "%s", thread_cwd);
-
-        if (original_cwd[0] != '\0')
-            (void)chdir(original_cwd);
-
-        pthread_mutex_unlock(&thread_cwd_mutex);
-    }
-    else
-    {
-        run_command(
-            command,
-            output,
-            sizeof(output),
-            &status);
-
-        if (getcwd(cwd, sizeof(cwd)) == NULL)
-            cwd[0] = '\0';
-    }
+    if (shell_getcwd(cwd, sizeof(cwd)) == -1)
+        cwd[0] = '\0';
 
     shell_process_pending_signal();
 
@@ -293,13 +263,8 @@ static int handle_one_request(int fd, int thread_mode, char *thread_cwd)
  * It waits for commands while periodically polling background
  * jobs and MultiWatch.
  */
-static void worker_loop(int fd, int thread_mode)
+static void worker_loop(int fd)
 {
-    char thread_cwd[4096];
-
-    if (getcwd(thread_cwd, sizeof(thread_cwd)) == NULL)
-        thread_cwd[0] = '\0';
-
     if (install_signal_handlers() == -1)
     {
         close(fd);
@@ -308,6 +273,21 @@ static void worker_loop(int fd, int thread_mode)
     shell_set_output_callback(
         stream_shell_output,
         (void *)(intptr_t)fd);
+
+    /* Tell the GUI this worker's initial directory immediately. */
+    {
+        char cwd[4096];
+
+        if (shell_getcwd(cwd, sizeof(cwd)) == -1)
+            cwd[0] = '\0';
+
+        if (send_response(fd, cwd, RUNTIME_CWD_STATUS) != 0)
+        {
+            shell_set_output_callback(NULL, NULL);
+            close(fd);
+            return;
+        }
+    }
 
     for (;;)
     {
@@ -348,7 +328,7 @@ static void worker_loop(int fd, int thread_mode)
 
         if (FD_ISSET(fd, &read_set))
         {
-            if (handle_one_request(fd, thread_mode, thread_cwd) != 0)
+            if (handle_one_request(fd) != 0)
                 break;
         }
     }
@@ -365,7 +345,7 @@ static void *thread_worker(void *arg)
 
     free(arg);
 
-    worker_loop(fd, 1);
+    worker_loop(fd);
 
     return NULL;
 }
@@ -437,7 +417,7 @@ int tab_runtime_start(TabRuntime *runtime, TerminatorMode mode)
         if (pid == 0)
         {
             close(pair[0]);
-            worker_loop(pair[1], 0);
+            worker_loop(pair[1]);
             _exit(0);
         }
 

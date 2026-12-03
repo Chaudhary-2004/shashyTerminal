@@ -22,3 +22,12 @@ result.txt
 running
 sorted.txt
 test.txt
+
+# Editor and system files
+.vscode/
+*~
+*.swp
+.DS_Store
+notes.txt
+csd.txt
+projects.txt

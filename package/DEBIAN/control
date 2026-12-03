@@ -1,0 +1,10 @@
+Package: shashyterminal
+Version: 1.0.1
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: Shashwat Chaudhary
+Depends: libc6, libx11-6
+Description: Shashwat's custom Linux terminal emulator
+ A custom X11-based terminal emulator and shell
+ supporting multiple tabs and command execution.

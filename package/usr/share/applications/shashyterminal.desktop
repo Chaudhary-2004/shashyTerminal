@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Name=ShashyTerminal
+Comment=Shashwat's Custom Linux Terminal
+Exec=/usr/bin/shashyterminal
+Icon=shashyterminal
+Terminal=false
+Type=Application
+Categories=System;TerminalEmulator;
+StartupNotify=true

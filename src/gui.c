@@ -21,7 +21,7 @@
 #define GUI_MAX_INPUT 1024
 #define MAX_OUTPUT 16000
 #define LINE_HEIGHT 20
-#define PROMPT "terminator@> "
+#define PROMPT "ShashyTerminal@> "
 #define HISTORY_FILE ".terminator_history"
 #define HISTORY_SIZE 1000
 #define MAX_TABS 8
@@ -566,7 +566,7 @@ static void redraw(void)
         snprintf(
             prompt,
             sizeof(prompt),
-            "terminator@%.500s> %.600s",
+            "ShashyTerminal@%.500s> %.600s",
             t->cwd,
             t->input);
     }
@@ -613,7 +613,7 @@ static void redraw(void)
         offset = 0;
         int remaining = (int)strlen(prompt);
         int prompt_length = remaining;
-        int cursor_offset = (int)strlen("terminator@") + (int)strlen(t->cwd) + 2 + t->cursor_pos;
+        int cursor_offset = (int)strlen("ShashyTerminal@") + (int)strlen(t->cwd) + 2 + t->cursor_pos;
         int cursor_drawn = 0;
 
         while (remaining > 0)
@@ -866,7 +866,7 @@ static void execute_current_command(void)
         snprintf(
             line,
             sizeof(line),
-            "terminator@%.500s> %.600s\n",
+            "ShashyTerminal@%.500s> %.600s\n",
             t->cwd,
             command);
 
@@ -930,7 +930,7 @@ static void open_tab(void)
     snprintf(
         tabs[new_index].output,
         sizeof(tabs[new_index].output),
-        "Welcome to Terminator - Tab %d\n",
+        "Welcome to ShashyTerminal - Tab %d\n",
         new_index + 1);
 
     tab_count++;
@@ -1041,13 +1041,13 @@ void run_gui(TerminatorMode mode)
 
     if (!d)
     {
-        fprintf(stderr, "terminator: cannot open X display\n");
+        fprintf(stderr, "ShashyTerminal: cannot open X display\n");
         return;
     }
 
     if (initialize_shared_history() != 0)
     {
-        fprintf(stderr, "terminator: cannot initialize shared history\n");
+        fprintf(stderr, "ShashyTerminal: cannot initialize shared history\n");
         XCloseDisplay(d);
         return;
     }
@@ -1056,7 +1056,7 @@ void run_gui(TerminatorMode mode)
     {
         destroy_shared_history();
 
-        fprintf(stderr, "terminator: cannot start tab shell worker\n");
+        fprintf(stderr, "ShashyTerminal: cannot start tab shell worker\n");
 
         XCloseDisplay(d);
 
@@ -1079,9 +1079,7 @@ void run_gui(TerminatorMode mode)
     XStoreName(
         d,
         w,
-        mode == TERMINATOR_PROCESS_MODE
-            ? "Terminator - Process Mode"
-            : "Terminator - Thread Mode");
+        "ShashyTerminal");
 
     XSelectInput(
         d,
@@ -1104,7 +1102,7 @@ void run_gui(TerminatorMode mode)
     snprintf(
         tabs[0].output,
         sizeof(tabs[0].output),
-        "Welcome to Terminator!\n"
+        "Welcome to ShashyTerminal!\n"
         "Type a Linux command and press Enter.\n");
 
     load_history();
@@ -1412,7 +1410,7 @@ void run_gui(TerminatorMode mode)
             }
 
             /* Move cursor to beginning */
-            if (k == XK_Home)
+            if (k == XK_Home || k==XK_KP_Home)
             {
                 t->cursor_pos = 0;
                 redraw();
@@ -1420,7 +1418,7 @@ void run_gui(TerminatorMode mode)
             }
 
             /* Move cursor to end */
-            if (k == XK_End)
+            if (k == XK_End|| k== XK_KP_End)
             {
                 t->cursor_pos = t->input_len;
                 redraw();
