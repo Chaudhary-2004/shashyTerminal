@@ -2,7 +2,7 @@
 
 **ShashyTerminal** is a custom Linux terminal emulator and shell developed in C using the X11 library. It provides a graphical, tab-based interface for executing Linux commands through multiple independent shell sessions.
 
-The project demonstrates Linux systems programming concepts, including process management, command parsing, job control, synchronization, inter-process communication, and GUI event handling.
+The project demonstrates Linux systems programming concepts, including process management, command parsing, job control, synchronization, inter-process communication (IPC), and GUI event handling.
 
 ## Features
 
@@ -15,8 +15,9 @@ The project demonstrates Linux systems programming concepts, including process m
 - **Job Control:** Foreground and background command management.
 - **Signal Handling:** Interrupt and suspend foreground commands.
 - **Dynamic Text Wrapping:** Output adjusts when the window is resized.
-- **MultiWatch:** Custom functionality for concurrent command execution and monitoring.
+- **MultiWatch:** Concurrent command execution and monitoring.
 - **Synchronization and IPC:** Uses POSIX synchronization mechanisms, pipes, and shared memory.
+- **Debian Packaging:** Installable `.deb` package with an application launcher and icon.
 
 ## Project Structure
 
@@ -33,6 +34,13 @@ ShashyTerminal/
 │   ├── shell.c
 │   └── tab_runtime.c
 ├── package/
+│   ├── DEBIAN/
+│   │   └── control
+│   └── usr/
+│       ├── bin/
+│       └── share/
+│           ├── applications/
+│           └── icons/
 ├── main.c
 ├── Makefile
 └── README.md
@@ -50,7 +58,7 @@ ShashyTerminal/
 | `include/tab_runtime.h` | Per-tab shell runtime interface |
 | `src/tab_runtime.c` | Starts and communicates with each tab's shell worker |
 | `Makefile` | Build instructions |
-| `package/` | Linux Debian package configuration and installation files |
+| `package/` | Debian package configuration and application installation files |
 
 ## Requirements
 
@@ -60,6 +68,7 @@ ShashyTerminal requires a Linux environment with:
 - GNU Make
 - X11 development libraries
 - POSIX threads support
+- `dpkg-deb` for creating Debian packages
 
 On Ubuntu or Debian, install the dependencies:
 
@@ -68,9 +77,9 @@ sudo apt update
 sudo apt install build-essential libx11-dev
 ```
 
-## Build
+## Build from Source
 
-Clone the repository and enter the project directory:
+Clone the repository:
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/ShashyTerminal.git
@@ -83,35 +92,101 @@ Compile the project:
 make
 ```
 
+The Makefile builds the `terminator` executable using GCC, X11, and pthread support.
+
 To remove generated build files:
 
 ```bash
 make clean
 ```
 
-The Makefile builds the `terminator` executable using GCC, X11, and pthread support.
-
-## Run
+## Run ShashyTerminal
 
 ShashyTerminal supports two execution modes.
 
-**1. Thread Mode (Default)**
+### 1. Thread Mode (Default)
 
 ```bash
 ./terminator
 ```
 
-Each tab uses a separate shell worker thread within the application process.
+In thread mode, the application uses a separate shell worker thread for each tab within the application process.
 
-**2. Process Mode**
+### 2. Process Mode
 
 ```bash
 ./terminator useProcess=True
 ```
 
-The GUI acts as the parent process, while individual tabs use separate shell processes.
+In process mode, the GUI acts as the parent process, while individual tabs use separate shell processes.
 
-The window title identifies the active execution mode.
+The application window title identifies the active execution mode.
+
+## Install Using the Debian Package
+
+ShashyTerminal provides a Debian package (`ShashyTerminal.deb`) for Ubuntu and other Debian-based Linux distributions.
+
+### 1. Download the Package
+
+Download `ShashyTerminal.deb` from the repository or the project's GitHub Releases page.
+
+### 2. Install
+
+Open a terminal in the directory containing the downloaded package and execute:
+
+```bash
+sudo apt install ./ShashyTerminal.deb
+```
+
+This installs the application executable, desktop entry, and application icon.
+
+### 3. Launch the Application
+
+After installation, ShashyTerminal can be launched in two ways.
+
+**Option 1: Applications Menu**
+
+1. Open the Ubuntu Applications menu.
+2. Search for `ShashyTerminal`.
+3. Click the ShashyTerminal icon to launch the application.
+
+**Option 2: Terminal**
+
+```bash
+shashyterminal
+```
+
+The graphical terminal window will open in the default thread mode.
+
+### 4. Uninstall
+
+To remove ShashyTerminal:
+
+```bash
+sudo apt remove shashyterminal
+```
+
+## Build the Debian Package
+
+To generate the `.deb` package from the source project, first build the application:
+
+```bash
+make
+```
+
+Copy the executable into the package directory:
+
+```bash
+cp terminator package/usr/bin/shashyterminal
+```
+
+Build the Debian package:
+
+```bash
+dpkg-deb --root-owner-group --build package ShashyTerminal.deb
+```
+
+The generated `ShashyTerminal.deb` can be installed using the instructions in the previous section.
 
 ## Keyboard Shortcuts
 
@@ -137,7 +212,7 @@ ShashyTerminal maintains a shared command history across its tabs.
 - History is loaded when the application starts.
 - New commands are appended to `~/.terminator_history`.
 - Up and Down arrows navigate through previous commands.
-- `Ctrl + R` searches previous commands in reverse order.
+- `Ctrl+R` searches previous commands in reverse order.
 
 ## Architecture
 
@@ -206,12 +281,27 @@ make
 
 Ensure GCC, GNU Make, and the X11 development libraries are installed.
 
+### Application Does Not Appear in the Applications Menu
+
+Verify that the desktop entry is installed:
+
+```bash
+ls /usr/share/applications/shashyterminal.desktop
+```
+
+You can also launch the application directly:
+
+```bash
+shashyterminal
+```
+
 ## Development Notes
 
 - Build from the repository root so the Makefile can locate `include/` and `src/`.
 - Each tab maintains its own runtime and output buffer.
 - Command history is shared across tabs and protected by synchronization.
 - The GUI periodically polls shell workers and background jobs instead of blocking while waiting for commands.
+- The Debian package installs the executable as `/usr/bin/shashyterminal`.
 
 ## License
 
